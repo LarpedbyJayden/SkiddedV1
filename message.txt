@@ -1,0 +1,762 @@
+--[[
+  Illusionary Linoria — Full Test
+  Linoria-style notifies | Appear From = anim | Offset X/Y = position
+  Menu: RightShift
+]]
+
+repeat task.wait() until game:IsLoaded() and workspace.CurrentCamera
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Stats = game:GetService("Stats")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+local function httpGet(url)
+	local ok, result = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if ok and type(result) == "string" and #result > 100 then
+		return result
+	end
+	return nil
+end
+
+local function loadLua(src, name)
+	local loader = loadstring or load
+	local fn, err = loader(src)
+	if not fn then error("Parse error in " .. name .. ":\n" .. tostring(err)) end
+	local ok, result = pcall(fn)
+	if not ok then error("Runtime error in " .. name .. ":\n" .. tostring(result)) end
+	return result
+end
+
+local repo = "https://cdn.jsdelivr.net/gh/sardelkovicvova-cell/illusionary-linoria@main/"
+local rawRepo = "https://raw.githubusercontent.com/sardelkovicvova-cell/illusionary-linoria/main/"
+
+local libData = httpGet(repo .. "Library.lua") or httpGet(rawRepo .. "Library.lua?v=" .. tostring(os.time()))
+local themeData = httpGet(repo .. "addons/ThemeManager.lua") or httpGet(rawRepo .. "addons/ThemeManager.lua")
+local saveData = httpGet(repo .. "addons/SaveManager.lua") or httpGet(rawRepo .. "addons/SaveManager.lua")
+if not libData then error("Cannot download Library.lua") end
+
+local Library = loadLua(libData, "Library.lua")
+local ThemeManager = themeData and loadLua(themeData, "ThemeManager.lua") or nil
+local SaveManager = saveData and loadLua(saveData, "SaveManager.lua") or nil
+Library.LogoUrl = rawRepo .. "assets/logo.png"
+
+-- ============================================================
+-- LINORIA NOTIFY PATCH
+-- visuals = classic Linoria | position = PosX/PosY only | Appear = anim only
+-- ============================================================
+do
+	Library.NotifyConfig = {
+		Alignment = "Left",
+		BarSide = "Left",
+		PosXScale = 0,
+		PosYScale = 0.05,
+		Transparency = 0,
+	}
+	Library._NotifySideFlip = false
+
+	local function updateArea()
+		local area = Library.NotificationArea
+		if not area then return end
+		local cfg = Library.NotifyConfig
+		local sx = math.clamp(tonumber(cfg.PosXScale) or 0, 0, 1)
+		local sy = math.clamp(tonumber(cfg.PosYScale) or 0.05, 0, 1)
+		area.AnchorPoint = Vector2.new(0, 0)
+		area.Position = UDim2.new(sx, 0, sy, 0)
+		area.Size = UDim2.new(0, 320, 1 - sy, 0)
+		if Library.NotifLayout then
+			Library.NotifLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+			Library.NotifLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+		end
+	end
+
+	Library.UpdateNotifAlignment = updateArea
+
+	function Library:SetNotifyConfig(opts)
+		opts = opts or {}
+		local cfg = Library.NotifyConfig
+		if opts.Alignment ~= nil then cfg.Alignment = opts.Alignment end
+		if opts.BarSide ~= nil then cfg.BarSide = opts.BarSide end
+		if opts.PosXScale ~= nil then cfg.PosXScale = opts.PosXScale end
+		if opts.PosYScale ~= nil then cfg.PosYScale = opts.PosYScale end
+		if opts.Transparency ~= nil then cfg.Transparency = opts.Transparency end
+		updateArea()
+	end
+
+	function Library:Notify(Text, Time)
+		local cfg = Library.NotifyConfig
+		local barSide = cfg.BarSide or "Left"
+		local appear = cfg.Alignment or "Left"
+		local trans = tonumber(cfg.Transparency) or 0
+
+		local animDir = appear
+		if appear == "Both" then
+			Library._NotifySideFlip = not Library._NotifySideFlip
+			animDir = Library._NotifySideFlip and "Right" or "Left"
+		end
+
+		updateArea()
+
+		-- Measure text inside a fixed maximum width and let it wrap.
+		local TextService = game:GetService("TextService")
+		local MAX_WIDTH = 320
+		local MIN_WIDTH = 80
+		local BAR = 3
+		local horizontalBar = (barSide == "Left" or barSide == "Right") and BAR or 0
+		local textPadding = 12
+		local maxTextWidth = MAX_WIDTH - textPadding - horizontalBar
+
+		local textBounds = TextService:GetTextSize(
+			tostring(Text),
+			Library.FontSize,
+			Library.Font,
+			Vector2.new(maxTextWidth, 1000)
+		)
+
+		local finalWidth = math.clamp(
+			math.ceil(textBounds.X + textPadding + horizontalBar),
+			MIN_WIDTH,
+			MAX_WIDTH
+		)
+		local textWidth = finalWidth - textPadding - horizontalBar
+		local wrappedBounds = TextService:GetTextSize(
+			tostring(Text),
+			Library.FontSize,
+			Library.Font,
+			Vector2.new(textWidth, 1000)
+		)
+		local YSize = math.max(math.ceil(wrappedBounds.Y + 10), Library.FontSize + 10)
+
+		-- fixed slot
+		local NotifyOuter = Library:Create("Frame", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, finalWidth, 0, YSize),
+			ClipsDescendants = true,
+			ZIndex = 100,
+			Parent = Library.NotificationArea,
+		})
+
+		local Shell = Library:Create("Frame", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, finalWidth, 0, YSize),
+			ClipsDescendants = true,
+			ZIndex = 100,
+			Parent = NotifyOuter,
+		})
+
+		if animDir == "Right" then
+			Shell.Position = UDim2.new(0, finalWidth, 0, 0)
+		elseif animDir == "Center" then
+			Shell.AnchorPoint = Vector2.new(0.5, 0)
+			Shell.Position = UDim2.new(0.5, 0, 0, 0)
+			Shell.Size = UDim2.new(0, 0, 0, YSize)
+		else
+			Shell.Size = UDim2.new(0, 0, 0, YSize)
+			Shell.Position = UDim2.new(0, 0, 0, 0)
+		end
+
+		-- classic Linoria body
+		local NotifyInner = Library:Create("Frame", {
+			BackgroundColor3 = Library.MainColor,
+			BackgroundTransparency = trans,
+			BorderColor3 = Library.OutlineColor,
+			BorderMode = Enum.BorderMode.Inset,
+            -- Keep content at its final size while Shell animates its reveal.
+			Size = UDim2.new(0, finalWidth, 0, YSize),
+			ZIndex = 101,
+			Parent = Shell,
+		})
+		Library:AddToRegistry(NotifyInner, {
+			BackgroundColor3 = "MainColor",
+			BorderColor3 = "OutlineColor",
+		}, true)
+
+		local InnerFrame = Library:Create("Frame", {
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			BackgroundTransparency = math.clamp(trans + 0.05, 0, 1),
+			BorderSizePixel = 0,
+			Position = UDim2.new(0, 1, 0, 1),
+            Size = UDim2.new(0, finalWidth - 2, 0, YSize - 2),
+			ZIndex = 102,
+			Parent = NotifyInner,
+		})
+
+		local Gradient = Library:Create("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+				ColorSequenceKeypoint.new(1, Library.MainColor),
+			}),
+			Rotation = -90,
+			Parent = InnerFrame,
+		})
+		Library:AddToRegistry(Gradient, {
+			Color = function()
+				return ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Library:GetDarkerColor(Library.MainColor)),
+					ColorSequenceKeypoint.new(1, Library.MainColor),
+				})
+			end,
+		})
+
+		local NotifyLabel = Library:CreateLabel({
+			Position = UDim2.new(0, (barSide == "Left") and (BAR + 2) or 4, 0, 0),
+            Size = UDim2.new(0, textWidth, 1, 0),
+			Text = tostring(Text),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Center,
+			TextSize = Library.FontSize,
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.None,
+			ZIndex = 103,
+			Parent = InnerFrame,
+		})
+
+		local AccentBar = Library:Create("Frame", {
+			BackgroundColor3 = Library.AccentColor,
+			BackgroundTransparency = trans * 0.4,
+			BorderSizePixel = 0,
+			ZIndex = 104,
+			Parent = Shell,
+		})
+		if barSide == "Left" then
+			AccentBar.Position = UDim2.new(0, -1, 0, -1)
+			AccentBar.Size = UDim2.new(0, BAR, 1, 2)
+		elseif barSide == "Right" then
+			AccentBar.Position = UDim2.new(1, -BAR + 1, 0, -1)
+			AccentBar.Size = UDim2.new(0, BAR, 1, 2)
+		elseif barSide == "Top" then
+			AccentBar.Position = UDim2.new(0, -1, 0, -1)
+			AccentBar.Size = UDim2.new(1, 2, 0, BAR)
+		else
+			AccentBar.Position = UDim2.new(0, -1, 1, -BAR + 1)
+			AccentBar.Size = UDim2.new(1, 2, 0, BAR)
+		end
+		Library:AddToRegistry(AccentBar, { BackgroundColor3 = "AccentColor" }, true)
+
+		local ti = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if animDir == "Right" then
+			TweenService:Create(Shell, ti, { Position = UDim2.new(0, 0, 0, 0) }):Play()
+		else
+			TweenService:Create(Shell, ti, {
+				Size = UDim2.new(0, finalWidth, 0, YSize),
+				Position = (animDir == "Center") and UDim2.new(0.5, 0, 0, 0) or UDim2.new(0, 0, 0, 0),
+			}):Play()
+		end
+
+		task.spawn(function()
+			task.wait(Time or 5)
+			if animDir == "Right" then
+				TweenService:Create(Shell, ti, { Position = UDim2.new(0, finalWidth, 0, 0) }):Play()
+			else
+				TweenService:Create(Shell, ti, { Size = UDim2.new(0, 0, 0, YSize) }):Play()
+			end
+			task.wait(0.4)
+			NotifyOuter:Destroy()
+		end)
+	end
+
+	updateArea()
+	print("[Test] Linoria notify patched")
+end
+
+-- ===================== BODY AIM =====================
+local Aim = { Enabled = false, MarkPosition = nil }
+local MarkPart = nil
+
+local function restoreAutoRotate()
+	local char = LocalPlayer.Character
+	if not char then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then hum.AutoRotate = true end
+end
+
+local function clearMark()
+	if MarkPart then MarkPart:Destroy() MarkPart = nil end
+	Aim.MarkPosition = nil
+	restoreAutoRotate()
+end
+
+local function placeMark()
+	local ray = Camera:ScreenPointToRay(Mouse.X, Mouse.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { LocalPlayer.Character }
+	local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
+	local pos = result and result.Position or (ray.Origin + ray.Direction * 50)
+	clearMark()
+	MarkPart = Instance.new("Part")
+	MarkPart.Name = "BodyAimMark"
+	MarkPart.Size = Vector3.new(1.2, 1.2, 1.2)
+	MarkPart.Shape = Enum.PartType.Ball
+	MarkPart.Material = Enum.Material.Neon
+	MarkPart.Color = Color3.fromRGB(0, 180, 255)
+	MarkPart.Anchored = true
+	MarkPart.CanCollide = false
+	MarkPart.Position = pos
+	MarkPart.Parent = workspace
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(0, 180, 255)
+	light.Brightness = 2
+	light.Range = 12
+	light.Parent = MarkPart
+	Aim.MarkPosition = pos
+end
+
+local function toggleMark()
+	if Aim.MarkPosition then
+		clearMark()
+		Library:Notify("Mark removed", 1.5)
+	else
+		placeMark()
+		Library:Notify("Mark placed", 1.5)
+	end
+end
+
+RunService.RenderStepped:Connect(function()
+	local char = LocalPlayer.Character
+	if not char then return end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return end
+	if not Aim.Enabled or not Aim.MarkPosition then
+		hum.AutoRotate = true
+		return
+	end
+	hum.AutoRotate = false
+	local t = Aim.MarkPosition
+	root.CFrame = CFrame.lookAt(root.Position, Vector3.new(t.X, root.Position.Y, t.Z))
+end)
+
+
+-- ===================== LINORIA BUILT-IN WATERMARK =====================
+-- Extends Linoria's own watermark frame and uses the repository logo from assets/logo.png.
+local Watermark = { Enabled = true }
+
+local function readPing()
+    local ok, value = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    if ok and type(value) == "number" then
+        return math.floor(value + 0.5)
+    end
+    return nil
+end
+
+local function loadWatermarkLogo()
+    local assetUrl = rawRepo .. "assets/logo.png"
+    local imageData = httpGet(assetUrl)
+    if not imageData then return nil end
+
+    local write = writefile
+    local getAsset = getcustomasset or getsynasset
+    if type(write) ~= "function" or type(getAsset) ~= "function" then
+        warn("[Illusionary] Logo asset APIs are unavailable; watermark will show text only.")
+        return nil
+    end
+
+    local fileName = "illusionary_watermark_logo.png"
+    local ok = pcall(write, fileName, imageData)
+    if not ok then return nil end
+
+    local assetOk, asset = pcall(getAsset, fileName)
+    if assetOk and type(asset) == "string" then
+        return asset
+    end
+    return nil
+end
+
+local function installWatermarkLogo()
+    local watermark = Library.Watermark
+    local textLabel = Library.WatermarkText
+    if not watermark or not textLabel then return end
+
+    local logoAsset = loadWatermarkLogo()
+    if not logoAsset then
+        textLabel.Position = UDim2.fromOffset(5, 0)
+        textLabel.Size = UDim2.new(1, -10, 1, 0)
+        return
+    end
+
+    local logo = Library:Create("ImageLabel", {
+        Name = "IllusionaryWatermarkLogo",
+        BackgroundTransparency = 1,
+        Image = logoAsset,
+        ImageColor3 = Color3.fromRGB(255, 255, 255),
+        ScaleType = Enum.ScaleType.Fit,
+        Position = UDim2.fromOffset(5, 3),
+        Size = UDim2.fromOffset(14, 14),
+        ZIndex = 204,
+        Parent = textLabel.Parent,
+    })
+    Library.WatermarkLogo = logo
+    textLabel.Position = UDim2.fromOffset(25, 0)
+    textLabel.Size = UDim2.new(1, -30, 1, 0)
+end
+
+-- Keep Linoria's native Watermark frame, but animate its width as the text changes.
+local function installSmoothWatermarkSizing()
+    local nativeSetWatermark = Library.SetWatermark
+    if type(nativeSetWatermark) ~= "function" or not Library.Watermark or not Library.WatermarkText then
+        return
+    end
+
+    function Library:SetWatermark(text)
+        text = tostring(text or "")
+        local width, textHeight = self:GetTextBounds(text, self.Font, self.FontSize)
+        local hasLogo = self.WatermarkLogo ~= nil
+        local horizontalPadding = hasLogo and 40 or 20
+        local targetWidth = math.max(75, math.ceil(width + horizontalPadding))
+        local targetHeight = math.max(20, math.ceil((textHeight * 1.5) + 3))
+
+        -- Do not rewrite AnchorPoint or Position here. Linoria owns the drag
+        -- behavior; resetting the position during FPS/Ping refreshes made the
+        -- watermark jump while the user was dragging it.
+        self.WatermarkText.Text = text
+        self.WatermarkText.Position = UDim2.fromOffset(hasLogo and 25 or 5, 0)
+        self.WatermarkText.Size = UDim2.new(1, hasLogo and -30 or -10, 1, 0)
+
+        local currentSize = self.Watermark.Size
+        local currentWidth = currentSize.X.Offset
+        local currentHeight = currentSize.Y.Offset
+        if math.abs(currentWidth - targetWidth) > 2 or math.abs(currentHeight - targetHeight) > 2 then
+            if self._WatermarkSizeTween then
+                pcall(function() self._WatermarkSizeTween:Cancel() end)
+            end
+            self._WatermarkSizeTween = TweenService:Create(
+                self.Watermark,
+                TweenInfo.new(0.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+                { Size = UDim2.fromOffset(targetWidth, targetHeight) }
+            )
+            self._WatermarkSizeTween:Play()
+        end
+        self:SetWatermarkVisibility(true)
+    end
+
+    -- Start collapsed so the first watermark appearance expands smoothly.
+    Library.Watermark.Size = UDim2.fromOffset(0, 20)
+end
+
+installWatermarkLogo()
+installSmoothWatermarkSizing()
+
+local fpsFrames, fpsElapsed, currentFPS = 0, 0, 0
+local watermarkConnection
+
+local function setWatermarkVisible(value)
+    Watermark.Enabled = value
+    if type(Library.SetWatermarkVisibility) == "function" then
+        Library:SetWatermarkVisibility(value)
+    end
+end
+
+-- ===================== WINDOW =====================
+local Window = Library:CreateWindow({
+	Title = "Illusionary Hub Premium - discord.gg/YqukSj5ymv",
+	Center = true,
+	AutoShow = true,
+	Resizable = true,
+	ShowCustomCursor = true,
+	TabPadding = 8,
+	MenuFadeTime = 0.25,
+})
+
+-- Linoria's own watermark frame; only its logo and width animation are extended above.
+if type(Library.SetWatermark) == "function" then
+    Library:SetWatermark("Illusionary Hub Premium | " .. LocalPlayer.Name .. " | FPS: -- | Ping: --")
+end
+if type(Library.SetWatermarkVisibility) == "function" then
+    Library:SetWatermarkVisibility(true)
+end
+watermarkConnection = RunService.RenderStepped:Connect(function(dt)
+    fpsFrames += 1
+    fpsElapsed += dt
+    if fpsElapsed >= 0.5 then
+        currentFPS = math.floor(fpsFrames / fpsElapsed + 0.5)
+        fpsFrames, fpsElapsed = 0, 0
+        if Watermark.Enabled and type(Library.SetWatermark) == "function" then
+            local ping = readPing()
+            local pingText = ping and (tostring(ping) .. " ms") or "N/A"
+            Library:SetWatermark(string.format("Illusionary Hub Premium  | %s | FPS: %d | Ping: %s", LocalPlayer.Name, currentFPS, pingText))
+        end
+    end
+end)
+
+local Tabs = {
+	Main = Window:AddTab("main"),
+	Combat = Window:AddTab("combat"),
+	Settings = Window:AddTab("settings"),
+}
+
+local BodyBox = Tabs.Main:AddLeftGroupbox("Body Aim")
+BodyBox:AddToggle("BodyAim_Enabled", {
+	Text = "Enabled", Default = false,
+	Callback = function(v) Aim.Enabled = v; if not v then restoreAutoRotate() end end,
+}):AddKeyPicker("BodyAim_Key", {
+	Default = "X", Mode = "Toggle", SyncToggleState = true, Text = "Body Aim",
+})
+BodyBox:AddLabel("Place / Remove Mark"):AddKeyPicker("PlaceMark_Key", {
+	Default = "C", Mode = "Toggle", Text = "Toggle Mark",
+	Callback = function() toggleMark() end,
+})
+BodyBox:AddButton({
+	Text = "Clear Mark",
+	Func = function() clearMark(); Library:Notify("Mark cleared", 1.5) end,
+})
+
+local InfoBox = Tabs.Main:AddRightGroupbox("Info")
+InfoBox:AddLabel("C - mark | X - body aim")
+InfoBox:AddLabel("RightShift - menu")
+
+local CombatBox = Tabs.Combat:AddLeftGroupbox("Demo")
+CombatBox:AddToggle("DemoAimbot", { Text = "Aimbot", Default = false })
+	:AddKeyPicker("DemoAimbot_Key", { Default = "Q", Mode = "Toggle", SyncToggleState = true, Text = "Aimbot" })
+CombatBox:AddToggle("DemoSilent", { Text = "Silent Aim", Default = false })
+	:AddKeyPicker("DemoSilent_Key", { Default = "E", Mode = "Hold", Text = "Silent Aim" })
+
+-- SETTINGS
+local NotifBox = Tabs.Settings:AddLeftGroupbox("Notifications")
+
+NotifBox:AddDropdown("Notify_AppearFrom", {
+	Text = "Appear From",
+	Values = { "Left", "Right", "Center", "Both" },
+	Default = 1,
+	Callback = function(v)
+		Library:SetNotifyConfig({ Alignment = v })
+	end,
+})
+
+NotifBox:AddDropdown("Notify_BarSide", {
+	Text = "Bar Side",
+	Values = { "Left", "Right", "Top", "Bottom" },
+	Default = 1,
+	Callback = function(v)
+		Library:SetNotifyConfig({ BarSide = v })
+	end,
+})
+
+NotifBox:AddSlider("Notify_OffsetX", {
+	Text = "Offset X %",
+	Default = 0, Min = 0, Max = 100, Rounding = 0,
+	Callback = function(v)
+		Library:SetNotifyConfig({ PosXScale = v / 100 })
+	end,
+})
+
+NotifBox:AddSlider("Notify_OffsetY", {
+	Text = "Offset Y %",
+	Default = 5, Min = 0, Max = 100, Rounding = 0,
+	Callback = function(v)
+		Library:SetNotifyConfig({ PosYScale = v / 100 })
+	end,
+})
+
+NotifBox:AddSlider("Notify_Transparency", {
+	Text = "Transparency",
+	Default = 0, Min = 0, Max = 1, Rounding = 2,
+	Callback = function(v)
+		Library:SetNotifyConfig({ Transparency = v })
+	end,
+})
+
+NotifBox:AddButton({
+	Text = "Test Notify",
+	Func = function() Library:Notify("Test notification", 3) end,
+})
+
+NotifBox:AddButton({
+	Text = "Test 4 Notifications",
+	Func = function()
+		-- Use one direction for the whole batch. The previous "Both" mode
+		-- flipped each notification, which made a fast batch look broken.
+		local previousAlignment = Library.NotifyConfig.Alignment or "Left"
+		Library:SetNotifyConfig({ Alignment = "Left" })
+		for i = 1, 4 do
+			task.delay((i - 1) * 0.65, function()
+				Library:Notify("Test notification #" .. i, 3)
+			end)
+		end
+		task.delay(3.2, function()
+			-- Restore the user's setting, unless they changed it themselves.
+			if Library.NotifyConfig.Alignment == "Left" then
+				Library:SetNotifyConfig({ Alignment = previousAlignment })
+			end
+		end)
+	end,
+})
+
+-- ===================== CUSTOM KEYBINDS HUD =====================
+-- Compact, dark overlay inspired by the supplied reference image.
+do
+	local function getKeybindInner()
+		local outer = Library.KeybindFrame
+		if not outer then return nil end
+		for _, child in ipairs(outer:GetChildren()) do
+			if child:IsA("Frame") then return child end
+		end
+	end
+
+	function Library:SetKeybindTransparency(value)
+		local alpha = math.clamp(tonumber(value) or 0.22, 0, 0.9)
+		self.KeybindTransparency = alpha
+		local inner = getKeybindInner()
+		if inner then
+			inner.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+			inner.BackgroundTransparency = alpha
+			inner.BorderColor3 = Library.AccentColor or Color3.fromRGB(85, 125, 175)
+			inner.BorderSizePixel = 1
+		end
+	end
+
+	local registeredAccentObjects = setmetatable({}, { __mode = "k" })
+
+	local function registerKeybindAccent(object, property)
+		if not object or registeredAccentObjects[object] then return end
+		registeredAccentObjects[object] = true
+		if Library.AddToRegistry then
+			local properties = {}
+			properties[property] = "AccentColor"
+			Library:AddToRegistry(object, properties, true)
+		end
+	end
+
+	local function styleKeybindHud()
+		local outer = Library.KeybindFrame
+		local inner = getKeybindInner()
+		if not outer or not inner then return end
+		outer.AnchorPoint = Vector2.new(0, 0)
+		outer.Position = UDim2.fromOffset(10, 230)
+		outer.BackgroundTransparency = 1
+		outer.BorderSizePixel = 0
+		outer.ZIndex = 100
+		inner.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+		inner.BorderColor3 = Library.AccentColor or Color3.fromRGB(85, 125, 175)
+		inner.BorderSizePixel = 1
+		registerKeybindAccent(inner, "BorderColor3")
+		inner.BackgroundTransparency = Library.KeybindTransparency or 0.22
+
+		local glow = outer:FindFirstChild("LibGlowStroke")
+		if glow then glow:Destroy() end
+		for _, item in ipairs(inner:GetDescendants()) do
+			if item:IsA("Frame") and item.Name == "ColorFrame" then
+				item.BackgroundColor3 = Library.AccentColor or Color3.fromRGB(85, 125, 175)
+				registerKeybindAccent(item, "BackgroundColor3")
+				item.Position = UDim2.new(item.Position.X.Scale, item.Position.X.Offset, item.Position.Y.Scale, item.Position.Y.Offset + 1)
+				item.Size = UDim2.new(1, 1, 0, 1)
+			elseif item:IsA("TextLabel") then
+				item.Font = Enum.Font.Code
+				item.TextSize = 12
+				item.TextColor3 = Color3.fromRGB(220, 225, 235)
+				item.TextStrokeTransparency = 1
+			end
+		end
+		for _, item in ipairs(inner:GetChildren()) do
+			if item:IsA("TextLabel") and item.Text == "Keybinds" then
+				item.Position = UDim2.fromOffset(5, 0)
+				item.Size = UDim2.new(1, -10, 0, 19)
+				item.Font = Enum.Font.Gotham
+				item.TextSize = 13
+				item.TextColor3 = Color3.fromRGB(245, 245, 248)
+				item.TextStrokeTransparency = 1
+			end
+		end
+		if Library.KeybindContainer then
+			Library.KeybindContainer.Position = UDim2.fromOffset(0, 19)
+			Library.KeybindContainer.Size = UDim2.new(1, 0, 1, -19)
+		end
+	end
+
+	styleKeybindHud()
+	Library:SetKeybindTransparency(0.22)
+	if Library.KeybindContainer then
+		Library.KeybindContainer.ChildAdded:Connect(function()
+			task.defer(styleKeybindHud)
+		end)
+	end
+	if Library.RefreshKeybinds then Library:RefreshKeybinds() end
+
+	local KbBox = Tabs.Settings:AddLeftGroupbox("Keybind List")
+	KbBox:AddToggle("KeybindList_Show", {
+		Text = "Show Keybind List", Default = true,
+		Callback = function(v)
+			if Library.KeybindFrame then Library.KeybindFrame.Visible = v end
+		end,
+	})
+	KbBox:AddDropdown("KeybindList_Mode", {
+		Text = "Display Mode",
+		Values = { "All keybinds", "Only enabled", "Only active" },
+		Default = 1,
+		Callback = function(v)
+			local map = { ["All keybinds"] = "All", ["Only enabled"] = "Toggled", ["Only active"] = "Active" }
+			if Library.SetKeybindMode then Library:SetKeybindMode(map[v] or "All") end
+			styleKeybindHud()
+		end,
+	})
+	KbBox:AddSlider("KeybindList_Transparency", {
+		Text = "HUD Transparency",
+		Default = 22, Min = 0, Max = 90, Rounding = 0,
+		Callback = function(v)
+			Library:SetKeybindTransparency(v / 100)
+		end,
+	})
+end
+
+local AppearanceBox = Tabs.Settings:AddLeftGroupbox("Watermark")
+AppearanceBox:AddToggle("Watermark_Enabled", {
+    Text = "Show Watermark", Default = true,
+    Callback = function(v) setWatermarkVisible(v) end,
+})
+
+local MenuBox = Tabs.Settings:AddRightGroupbox("Menu")
+MenuBox:AddLabel("Menu Keybind"):AddKeyPicker("MenuKeybind", {
+	Default = "RightShift", Text = "Menu Keybind", NoUI = false,
+})
+task.defer(function()
+	pcall(function() Library.ToggleKeybind = Options.MenuKeybind end)
+end)
+MenuBox:AddDropdown("UI_Font", {
+	Text = "Font",
+	Values = { "Code", "Gotham", "GothamBold", "Ubuntu", "SourceSans", "RobotoMono" },
+	Default = 1,
+	Callback = function(v) if Library.SetFont then Library:SetFont(v) end end,
+})
+MenuBox:AddToggle("Menu_Glow", {
+	Text = "Menu Glow", Default = true,
+	Callback = function(v) if Library.SetMenuGlow then Library:SetMenuGlow(v) end end,
+})
+MenuBox:AddButton({
+	Text = "Unload Script",
+	Func = function()
+		clearMark()
+        if watermarkConnection then watermarkConnection:Disconnect() end
+        if type(Library.SetWatermarkVisibility) == "function" then
+            Library:SetWatermarkVisibility(false)
+        end
+		Library:Notify("Unloading...", 1)
+		task.delay(0.3, function() Library:Unload() end)
+	end,
+	DoubleClick = true,
+})
+
+
+if ThemeManager and SaveManager then
+	ThemeManager:SetLibrary(Library)
+	SaveManager:SetLibrary(Library)
+	SaveManager:IgnoreThemeSettings()
+	ThemeManager:SetFolder("IllusionaryTest")
+	SaveManager:SetFolder("IllusionaryTest")
+	pcall(function()
+		ThemeManager:ApplyToGroupbox(Tabs.Settings:AddRightGroupbox("Themes"))
+	end)
+	pcall(function() SaveManager:BuildConfigSection(Tabs.Settings) end)
+	pcall(function() SaveManager:LoadAutoloadConfig() end)
+end
+
+Library:Notify("Linoria notify ready", 3)
+print("[Test] OK")
